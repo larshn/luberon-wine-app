@@ -93,6 +93,22 @@ Appen bruker Supabase Row Level Security (RLS):
 - ✅ Brukere ser kun sine egne viner
 - ✅ Brukere kan kun endre sine egne viner
 - ✅ All kommunikasjon er kryptert (HTTPS)
+- ✅ Views bruker SECURITY INVOKER for å respektere RLS-policyer
+
+### Sikkerhetsoppdatering (desember 2024)
+
+Hvis du allerede har satt opp databasen og har mottatt en sikkerhetsadvarsel fra Supabase om `SECURITY DEFINER`, kjør denne migrasjonen:
+
+1. Gå til Supabase Dashboard → SQL Editor
+2. Åpne filen `supabase/migration_security_fix.sql` i prosjektet
+3. Kopier innholdet og lim inn i SQL Editor
+4. Klikk "Run"
+5. Advarselen skal nå forsvinne
+
+**Hva fikser dette?**
+- Endrer `user_cellar_summary` viewet til å bruke `SECURITY INVOKER`
+- Dette sikrer at viewet respekterer RLS-policyer fra `cellar_wines` tabellen
+- Brukere vil kun se sitt eget sammendrag, ikke andre brukeres data
 
 ## 🔄 Migrering fra Local Storage
 

@@ -71,7 +71,10 @@ CREATE POLICY "Users can delete their own cellar wines"
   USING (auth.uid() = user_id);
 
 -- Optional: Create a view for easier querying
-CREATE OR REPLACE VIEW user_cellar_summary AS
+-- Using SECURITY INVOKER to respect RLS policies from underlying table
+-- This ensures the view enforces the same RLS as cellar_wines table
+CREATE OR REPLACE VIEW user_cellar_summary
+WITH (security_invoker = true) AS
 SELECT
   user_id,
   COUNT(DISTINCT wine_id) as unique_wines,
@@ -83,6 +86,9 @@ GROUP BY user_id;
 
 -- Grant permissions on the view
 GRANT SELECT ON user_cellar_summary TO authenticated;
+
+-- Note: With security_invoker=true, the view will respect the RLS policies
+-- from cellar_wines table, so users will only see their own summary
 
 -- Comments for documentation
 COMMENT ON TABLE cellar_wines IS 'Stores user wine collections with vintage years and quantities';
