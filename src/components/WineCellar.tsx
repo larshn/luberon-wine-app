@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import type { Wine, Vintage } from '../types/wine';
 import type { CustomWine } from '../types/scannedWine';
 import AISommelier from './AISommelier';
+import CellarClimate from './CellarClimate';
 import CustomWineDetail from './CustomWineDetail';
 import { loadCustomWines, customWineToWineFormat, getCustomWineById } from '../utils/customWineStorage';
 
@@ -143,6 +144,8 @@ export default function WineCellar({ wines, onViewWine, onUpdate }: WineCellarPr
         <h2>Min Samling</h2>
         <p>Organiser og spor din vinsamling</p>
       </div>
+
+      <CellarClimate />
 
 
       <div className="cellar-actions">
