@@ -10,6 +10,14 @@
   directory = "netlify/functions"
   node_bundler = "esbuild"
 
+# Claude-kobling (MCP) for kjellerklima: /mcp/<MCP_SECRET>
+# Må stå før SPA-regelen under.
+[[redirects]]
+  from = "/mcp/*"
+  to = "/.netlify/functions/cellar-mcp/:splat"
+  status = 200
+  force = true
+
 # Redirects for Single Page Application (SPA)
 # Dette gjør at alle URLs fungerer korrekt
 [[redirects]]
