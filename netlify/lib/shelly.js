@@ -1,4 +1,4 @@
-// Felles kode for å hente kjellerklima fra Shelly H&T (Gen3) via Shelly Cloud API v2.
+// Felles kode for å hente kjellerklima (nå og historikk) fra Shelly H&T (Gen3) via Shelly Cloud.
 // Brukes av både cellar-temperature (appen) og cellar-mcp (Claude-koblingen).
 // Krever SHELLY_HOST, SHELLY_AUTH_KEY og SHELLY_DEVICE_ID som miljøvariabler i Netlify.
 
@@ -88,4 +88,92 @@ export async function getCellarClimate() {
 
   cache = { at: Date.now(), data };
   return data;
+}
+
+// ---------------------------------------------------------------------------
+// Historikk
+// Shelly Cloud har ikke et dokumentert historikk-API. Dette bruker endepunktet
+// Shelly-appen selv bruker til grafene sine (/statistics/sensor/values). Det er
+// udokumentert og kan endres av Shelly uten varsel.
+// Tider kommer i kontoens tidssone (oppgitt i svaret, f.eks. Europe/Paris).
+// ---------------------------------------------------------------------------
+
+export const HISTORY_RANGES = ['day', 'week', 'month', 'year'];
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const MAX_CUSTOM_DAYS = 366;
+
+const round1 = (n) => (n == null ? null : Math.round(n * 10) / 10);
+
+export async function getClimateHistory({ range, from, to } = {}) {
+  const config = getConfig();
+  if (!config) {
+    throw new ShellyError(
+      'Kjellersensor er ikke konfigurert (mangler SHELLY_HOST, SHELLY_AUTH_KEY eller SHELLY_DEVICE_ID).',
+      503,
+      { configured: false }
+    );
+  }
+
+  const params = new URLSearchParams({ id: config.deviceId, channel: '0', auth_key: config.authKey });
+  let label;
+
+  if (from || to) {
+    if (!DATE_RE.test(from || '') || !DATE_RE.test(to || '')) {
+      throw new ShellyError('from og to må begge oppgis som datoer på formen ÅÅÅÅ-MM-DD.', 400);
+    }
+    const days = (Date.parse(to) - Date.parse(from)) / 86400000;
+    if (isNaN(days) || days < 0) throw new ShellyError('to må være samme dag som eller etter from.', 400);
+    if (days > MAX_CUSTOM_DAYS) throw new ShellyError(`Perioden kan være maks ${MAX_CUSTOM_DAYS} dager.`, 400);
+    params.set('date_range', 'custom');
+    params.set('date_from', `${from} 00:00:00`);
+    params.set('date_to', `${to} 23:59:59`);
+    label = `${from} til ${to}`;
+  } else {
+    const r = HISTORY_RANGES.includes(range) ? range : 'day';
+    params.set('date_range', r);
+    label = { day: 'siste døgn', week: 'siste 7 dager', month: 'siste 30 dager', year: 'siste 12 måneder' }[r];
+  }
+
+  const response = await fetch(`https://${config.host}/statistics/sensor/values?${params}`);
+  const body = await response.json().catch(() => null);
+  if (!response.ok || !body?.isok) {
+    console.error('Shelly history error', response.status, JSON.stringify(body?.errors || body?.data || null));
+    throw new ShellyError(`Shelly Cloud ga ingen historikk (status ${response.status}).`, 502);
+  }
+
+  const history = Array.isArray(body.data?.history) ? body.data.history : [];
+  const points = history
+    .filter((p) => p.available)
+    .map((p) => ({
+      time: p.datetime,
+      temp_min_c: round1(p.min_temperature),
+      temp_max_c: round1(p.max_temperature),
+      humidity_percent: round1(p.humidity),
+    }));
+
+  const temps = points.flatMap((p) => [p.temp_min_c, p.temp_max_c]).filter((v) => v != null);
+  const hums = points.map((p) => p.humidity_percent).filter((v) => v != null);
+  const outsideIdeal = points.filter(
+    (p) => (p.temp_max_c != null && p.temp_max_c > IDEAL.tempMax) || (p.temp_min_c != null && p.temp_min_c < IDEAL.tempMin)
+  ).length;
+
+  return {
+    period: label,
+    timezone: body.data?.timezone || null,
+    interval: body.data?.history_interval || null,
+    points_total: history.length,
+    points_with_data: points.length,
+    summary: {
+      temperature_c: temps.length ? { min: Math.min(...temps), max: Math.max(...temps) } : null,
+      humidity_percent: hums.length
+        ? {
+            min: Math.min(...hums),
+            max: Math.max(...hums),
+            avg: round1(hums.reduce((a, b) => a + b, 0) / hums.length),
+          }
+        : null,
+      points_with_temperature_outside_ideal: outsideIdeal,
+    },
+    points,
+  };
 }

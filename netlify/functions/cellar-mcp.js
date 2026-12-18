@@ -4,10 +4,10 @@
 // Den hemmelige koden i adressen beskytter mot at andre bruker koblingen.
 // Kun lesing: Claude kan ikke styre noe.
 import crypto from 'node:crypto';
-import { getCellarClimate, ShellyError, IDEAL } from '../lib/shelly.js';
+import { getCellarClimate, getClimateHistory, ShellyError, IDEAL } from '../lib/shelly.js';
 
 const SUPPORTED_VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
-const SERVER_INFO = { name: 'luberon-kjeller', title: 'Kjellerklima (Luberon)', version: '1.0.0' };
+const SERVER_INFO = { name: 'luberon-kjeller', title: 'Kjellerklima (Luberon)', version: '1.1.0' };
 
 const TOOLS = [
   {
@@ -22,11 +22,38 @@ const TOOLS = [
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
     annotations: { readOnlyHint: true, openWorldHint: false, idempotentHint: true },
   },
+  {
+    name: 'get_cellar_climate_history',
+    title: 'Kjellerklima – historikk',
+    description:
+      'Henter historikk for temperatur og luftfuktighet i vinkjelleren fra Shelly-skyen. Hvert punkt har ' +
+      'min- og maks-temperatur (°C) og fuktighet (%) for et tidsintervall; tider er i kontoens tidssone ' +
+      '(feltet timezone). Oppløsning: range=day gir ett punkt per 2. time, week og month ett per dag, ' +
+      'year ett per måned. Alternativt from/to (ÅÅÅÅ-MM-DD, maks 366 dager) for en egen periode, med ' +
+      'ett punkt per dag. Svaret har også en oppsummering med min/maks og antall punkter der temperaturen ' +
+      `var utenfor idealet (${IDEAL.tempMin}–${IDEAL.tempMax} °C). Bruk når brukeren spør om utvikling over tid, ` +
+      'stabilitet, eller hvordan forholdene har vært en bestemt periode.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        range: {
+          type: 'string',
+          enum: ['day', 'week', 'month', 'year'],
+          description: 'Ferdig periode bakover fra nå. Standard: day. Ignoreres hvis from/to er satt.',
+        },
+        from: { type: 'string', pattern: '^\\d{4}-\\d{2}-\\d{2}$', description: 'Startdato, ÅÅÅÅ-MM-DD (krever to).' },
+        to: { type: 'string', pattern: '^\\d{4}-\\d{2}-\\d{2}$', description: 'Sluttdato, ÅÅÅÅ-MM-DD, inklusiv (krever from).' },
+      },
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: true, openWorldHint: false, idempotentHint: true },
+  },
 ];
 
 const INSTRUCTIONS =
   'Denne koblingen gir lesetilgang til temperatur- og fuktighetssensoren i brukerens vinkjeller. ' +
-  'Bruk get_cellar_climate når brukeren spør om forholdene i kjelleren.';
+  'Bruk get_cellar_climate for forholdene akkurat nå, og get_cellar_climate_history for utvikling ' +
+  'over tid (siste døgn, uke, måned, år eller egne datoer).';
 
 function assess(data) {
   const notes = [];
@@ -46,7 +73,32 @@ function assess(data) {
   return notes;
 }
 
-async function callTool(name) {
+const toolResult = (result) => ({
+  content: [{ type: 'text', text: JSON.stringify(result, null, 2) }],
+  structuredContent: result,
+});
+
+const toolError = (error) => {
+  const message = error instanceof ShellyError ? error.message : 'Kunne ikke hente data fra kjellersensoren.';
+  if (!(error instanceof ShellyError)) console.error('cellar-mcp tool failed', error);
+  return { isError: true, content: [{ type: 'text', text: message }] };
+};
+
+async function callTool(name, args = {}) {
+  if (name === 'get_cellar_climate_history') {
+    try {
+      const history = await getClimateHistory({ range: args.range, from: args.from, to: args.to });
+      return toolResult({
+        ...history,
+        ideal: {
+          temperature_c: [IDEAL.tempMin, IDEAL.tempMax],
+          humidity_percent: [IDEAL.humidityMin, IDEAL.humidityMax],
+        },
+      });
+    } catch (error) {
+      return toolError(error);
+    }
+  }
   if (name !== 'get_cellar_climate') {
     return { isError: true, content: [{ type: 'text', text: `Ukjent verktøy: ${name}` }] };
   }
@@ -67,14 +119,9 @@ async function callTool(name) {
       },
       assessment: assess(data),
     };
-    return {
-      content: [{ type: 'text', text: JSON.stringify(result, null, 2) }],
-      structuredContent: result,
-    };
+    return toolResult(result);
   } catch (error) {
-    const message = error instanceof ShellyError ? error.message : 'Kunne ikke hente data fra kjellersensoren.';
-    if (!(error instanceof ShellyError)) console.error('cellar-mcp tool failed', error);
-    return { isError: true, content: [{ type: 'text', text: message }] };
+    return toolError(error);
   }
 }
 
@@ -107,7 +154,7 @@ async function handleMessage(msg) {
     case 'tools/list':
       return reply({ tools: TOOLS });
     case 'tools/call':
-      return reply(await callTool(params?.name));
+      return reply(await callTool(params?.name, params?.arguments || {}));
     default:
       return fail(-32601, `Method not found: ${method}`);
   }
